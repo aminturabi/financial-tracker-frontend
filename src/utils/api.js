@@ -1,0 +1,329 @@
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { format, isToday } from 'date-fns';
+import { toPng } from 'html-to-image';
+import './App.css';
+
+const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api/records';
+
+function App() {
+  const [records, setRecords] = useState([]);
+  const [formData, setFormData] = useState({
+    name: '',
+    contact: '',
+    totalAmount: '',
+    remainingAmount: '',
+    date: format(new Date(), 'yyyy-MM-dd')
+  });
+  const [editingId, setEditingId] = useState(null);
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetchRecords();
+  }, []);
+
+  const fetchRecords = async () => {
+    try {
+      setLoading(true);
+      const response = await axios.get(API_URL);
+      setRecords(response.data);
+    } catch (error) {
+      console.error('Error fetching records:', error);
+      setMessage('Error fetching records. Make sure backend is running on port 5000.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    
+    // Validate form data
+    if (!formData.name || !formData.contact || !formData.totalAmount || !formData.remainingAmount || !formData.date) {
+      setMessage('Please fill all fields');
+      return;
+    }
+
+    if (parseFloat(formData.remainingAmount) > parseFloat(formData.totalAmount)) {
+      setMessage('Remaining amount cannot be greater than total amount');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      if (editingId) {
+        await axios.put(`${API_URL}/${editingId}`, formData);
+        setEditingId(null);
+        setMessage('Record updated successfully!');
+      } else {
+        await axios.post(API_URL, formData);
+        setMessage('Record added successfully!');
+      }
+      
+      // Reset form
+      setFormData({
+        name: '',
+        contact: '',
+        totalAmount: '',
+        remainingAmount: '',
+        date: format(new Date(), 'yyyy-MM-dd')
+      });
+      
+      // Refresh records
+      await fetchRecords();
+      
+    } catch (error) {
+      console.error('Error saving record:', error);
+      setMessage('Error saving record. Check console for details.');
+    } finally {
+      setLoading(false);
+      
+      // Clear message after 3 seconds
+      setTimeout(() => setMessage(''), 3000);
+    }
+  };
+
+  const handleEdit = (record) => {
+    setFormData({
+      name: record.name,
+      contact: record.contact,
+      totalAmount: record.totalAmount.toString(),
+      remainingAmount: record.remainingAmount.toString(),
+      date: format(new Date(record.date), 'yyyy-MM-dd')
+    });
+    setEditingId(record._id);
+  };
+
+  const handleDelete = async (id) => {
+    if (window.confirm('Are you sure you want to delete this record?')) {
+      try {
+        setLoading(true);
+        await axios.delete(`${API_URL}/${id}`);
+        setMessage('Record deleted successfully!');
+        await fetchRecords();
+      } catch (error) {
+        console.error('Error deleting record:', error);
+        setMessage('Error deleting record');
+      } finally {
+        setLoading(false);
+        setTimeout(() => setMessage(''), 3000);
+      }
+    }
+  };
+
+  const shareAsImage = async (record) => {
+    try {
+      const element = document.createElement('div');
+      element.style.padding = '20px';
+      element.style.border = '2px solid #333';
+      element.style.borderRadius = '10px';
+      element.style.background = 'white';
+      element.style.fontFamily = 'Arial, sans-serif';
+      element.style.width = '300px';
+      element.style.color = '#333';
+      
+      element.innerHTML = `
+        <h2 style="color: #333; margin-bottom: 15px; text-align: center; border-bottom: 2px solid #667eea; padding-bottom: 10px;">
+          Financial Record
+        </h2>
+        <div style="margin-bottom: 10px; font-size: 14px;">
+          <strong style="color: #333;">Name:</strong> ${record.name}
+        </div>
+        <div style="margin-bottom: 10px; font-size: 14px;">
+          <strong style="color: #333;">Contact:</strong> ${record.contact}
+        </div>
+        <div style="margin-bottom: 10px; font-size: 14px;">
+          <strong style="color: #333;">Total Amount:</strong> $${record.totalAmount}
+        </div>
+        <div style="margin-bottom: 10px; font-size: 14px;">
+          <strong style="color: #333;">Remaining Amount:</strong> $${record.remainingAmount}
+        </div>
+        <div style="margin-bottom: 10px; font-size: 14px;">
+          <strong style="color: #333;">Paid Amount:</strong> $${record.totalAmount - record.remainingAmount}
+        </div>
+        <div style="margin-bottom: 10px; font-size: 14px;">
+          <strong style="color: #333;">Date:</strong> ${format(new Date(record.date), 'MMM dd, yyyy')}
+        </div>
+        <div style="margin-top: 15px; padding-top: 10px; border-top: 1px solid #eee; text-align: center; font-size: 12px; color: #666;">
+          Generated by Financial Tracker
+        </div>
+      `;
+      
+      document.body.appendChild(element);
+      
+      const dataUrl = await toPng(element, { 
+        quality: 0.95,
+        width: element.offsetWidth,
+        height: element.offsetHeight
+      });
+      
+      document.body.removeChild(element);
+      
+      // Create download link
+      const link = document.createElement('a');
+      link.download = `financial-record-${record.name}-${format(new Date(), 'yyyy-MM-dd')}.png`;
+      link.href = dataUrl;
+      link.click();
+      
+      setMessage('Image downloaded successfully!');
+      setTimeout(() => setMessage(''), 3000);
+    } catch (error) {
+      console.error('Error generating image:', error);
+      setMessage('Error generating image');
+    }
+  };
+
+  // Check if record is overdue (payment not received today)
+  const isOverdue = (record) => {
+    const recordDate = new Date(record.date);
+    const today = new Date();
+    return record.remainingAmount > 0 && !isToday(recordDate);
+  };
+
+  return (
+    <div className="App">
+      <header className="app-header">
+        <h1>Financial Tracker</h1>
+        <p>Track your payments and pending amounts</p>
+      </header>
+
+      <div className="container">
+        {message && (
+          <div className={`message ${message.includes('Error') ? 'error' : 'success'}`}>
+            {message}
+          </div>
+        )}
+        
+        <form onSubmit={handleSubmit} className="record-form">
+          <h2>{editingId ? 'Edit Record' : 'Add New Record'}</h2>
+          
+          <input
+            type="text"
+            placeholder="Customer Name"
+            value={formData.name}
+            onChange={(e) => setFormData({...formData, name: e.target.value})}
+            required
+          />
+          
+          <input
+            type="text"
+            placeholder="Contact Number"
+            value={formData.contact}
+            onChange={(e) => setFormData({...formData, contact: e.target.value})}
+            required
+          />
+          
+          <input
+            type="number"
+            placeholder="Total Amount"
+            value={formData.totalAmount}
+            onChange={(e) => setFormData({...formData, totalAmount: e.target.value})}
+            required
+            min="0"
+            step="0.01"
+          />
+          
+          <input
+            type="number"
+            placeholder="Remaining Amount"
+            value={formData.remainingAmount}
+            onChange={(e) => setFormData({...formData, remainingAmount: e.target.value})}
+            required
+            min="0"
+            step="0.01"
+          />
+          
+          <input
+            type="date"
+            value={formData.date}
+            onChange={(e) => setFormData({...formData, date: e.target.value})}
+            required
+          />
+          
+          <button type="submit" className="btn-primary" disabled={loading}>
+            {loading ? 'Processing...' : (editingId ? 'Update Record' : 'Add Record')}
+          </button>
+          
+          {editingId && (
+            <button 
+              type="button" 
+              className="btn-secondary"
+              onClick={() => {
+                setEditingId(null);
+                setFormData({
+                  name: '',
+                  contact: '',
+                  totalAmount: '',
+                  remainingAmount: '',
+                  date: format(new Date(), 'yyyy-MM-dd')
+                });
+              }}
+              disabled={loading}
+            >
+              Cancel Edit
+            </button>
+          )}
+        </form>
+
+        <div className="records-list">
+          <h2>Records ({records.length})</h2>
+          
+          {loading ? (
+            <div className="loading">Loading records...</div>
+          ) : records.length === 0 ? (
+            <p className="empty-state">No records found. Add your first record above.</p>
+          ) : (
+            records.map(record => (
+              <div 
+                key={record._id} 
+                className={`record-card ${isOverdue(record) ? 'overdue' : ''} ${record.remainingAmount === 0 ? 'paid' : ''}`}
+              >
+                <div className="record-info">
+                  <h3>{record.name}</h3>
+                  <p><strong>Contact:</strong> {record.contact}</p>
+                  <p><strong>Total:</strong> ${record.totalAmount}</p>
+                  <p><strong>Remaining:</strong> ${record.remainingAmount}</p>
+                  <p><strong>Paid:</strong> ${record.totalAmount - record.remainingAmount}</p>
+                  <p><strong>Date:</strong> {format(new Date(record.date), 'MMM dd, yyyy')}</p>
+                  {isOverdue(record) && (
+                    <p className="overdue-badge">⚠️ Payment Pending</p>
+                  )}
+                  {record.remainingAmount === 0 && (
+                    <p className="paid-badge">✅ Fully Paid</p>
+                  )}
+                </div>
+                
+                <div className="record-actions">
+                  <button 
+                    onClick={() => handleEdit(record)}
+                    className="btn-edit"
+                    disabled={loading}
+                  >
+                    Edit
+                  </button>
+                  <button 
+                    onClick={() => shareAsImage(record)}
+                    className="btn-share"
+                    disabled={loading}
+                  >
+                    Share as Image
+                  </button>
+                  <button 
+                    onClick={() => handleDelete(record._id)}
+                    className="btn-delete"
+                    disabled={loading}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default App;
